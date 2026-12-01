@@ -265,12 +265,33 @@ class BarangController extends Controller
 
         try {
             $spreadsheet = IOFactory::load($file->getRealPath());
-            $rows = $spreadsheet->getActiveSheet()->toArray();
-            unset($rows[0]);
+            $rows = $spreadsheet->getActiveSheet()->toArray(null, true, false);
 
             if (empty($rows)) {
                 return redirect()->back()->with('error', 'Data excel kosong');
             }
+
+            // Kolom ditentukan dari header, bukan dari posisi tetap.
+            $headerRow = array_shift($rows);
+            $columnMap = [];
+            $allowedColumns = ['kode_barang', 'nama_barang', 'satuan', 'harga_gold', 'harga_grosir', 'harga_khusus'];
+
+            foreach ($headerRow as $index => $header) {
+                $key = strtolower(trim((string) $header));
+                if (in_array($key, $allowedColumns, true)) {
+                    $columnMap[$key] = $index;
+                }
+            }
+
+            if (!isset($columnMap['kode_barang']) || !isset($columnMap['nama_barang'])) {
+                return redirect()->back()->with('error', 'Header kode_barang dan nama_barang wajib ada. Gunakan file hasil export/template.');
+            }
+
+            if (empty($rows)) {
+                return redirect()->back()->with('error', 'Tidak ada data untuk diimpor');
+            }
+
+            $priceColumns = ['harga_gold', 'harga_grosir', 'harga_khusus'];
 
             $inserted = 0;
             $updated = 0;
@@ -280,22 +301,26 @@ class BarangController extends Controller
             DB::beginTransaction();
 
             foreach ($rows as $row) {
-                if (trim($row[0] ?? '') === '' && trim($row[1] ?? '') === '' && trim($row[2] ?? '') === '') {
+                $getValue = function (string $key) use ($row, $columnMap) {
+                    return isset($columnMap[$key]) ? ($row[$columnMap[$key]] ?? null) : null;
+                };
+
+                $kodeBarang = strtoupper(trim((string) $getValue('kode_barang')));
+                $namaBarang = strtoupper(trim((string) $getValue('nama_barang')));
+                $satuan = strtoupper(trim((string) $getValue('satuan')));
+
+                if ($kodeBarang === '' && $namaBarang === '' && $satuan === '') {
                     $rowNumber++;
                     continue;
                 }
 
-                $kodeBarang = strtoupper(trim($row[0] ?? ''));
-                $namaBarang = strtoupper(trim($row[1] ?? ''));
-                $satuan = strtoupper(trim($row[2] ?? ''));
-
-                if (empty($kodeBarang) || empty($namaBarang)) {
+                if ($kodeBarang === '' || $namaBarang === '') {
                     $skipped[] = "Row {$rowNumber} : kode dan nama barang kosong, dilewati";
                     $rowNumber++;
                     continue;
                 }
 
-                if (empty($satuan)) {
+                if ($satuan === '') {
                     $satuan = 'PCS';
                 }
 
@@ -305,26 +330,32 @@ class BarangController extends Controller
                     continue;
                 }
 
-                $parseHarga = function ($val) {
-                    if ($val === null || $val === '') return null;
-                    if (is_numeric($val)) {
-                        $num = (int) $val;
-                        return $num === 0 ? null : $num;
-                    }
-                    $num = (int) str_replace('.', '', str_replace(',', '', $val));
-                    return $num === 0 ? null : $num;
-                };
-                $hargaGold   = $parseHarga($row[3] ?? null);
-                $hargaGrosir = $parseHarga($row[4] ?? null);
-                $hargaKhusus = $parseHarga($row[5] ?? null);
-
                 $data = [
                     'nama_barang' => $namaBarang,
                     'satuan' => $satuan,
                 ];
-                if ($hargaGold !== null) $data['harga_gold'] = $hargaGold;
-                if ($hargaGrosir !== null) $data['harga_grosir'] = $hargaGrosir;
-                if ($hargaKhusus !== null) $data['harga_khusus'] = $hargaKhusus;
+
+                $invalidPrice = null;
+                foreach ($priceColumns as $col) {
+                    if (!array_key_exists($col, $columnMap)) {
+                        continue;
+                    }
+
+                    $parsed = $this->parseHargaImport($getValue($col));
+                    if ($parsed['status'] === 'invalid') {
+                        $invalidPrice = $col;
+                        break;
+                    }
+
+                    // blank -> null (kosongkan harga), 0 -> 0, angka -> integer
+                    $data[$col] = $parsed['value'];
+                }
+
+                if ($invalidPrice !== null) {
+                    $skipped[] = "Row {$rowNumber} : nilai {$invalidPrice} tidak valid, baris dilewati";
+                    $rowNumber++;
+                    continue;
+                }
 
                 $existing = Barang::where('kode_barang', $kodeBarang)->first();
                 if ($existing) {
@@ -342,7 +373,9 @@ class BarangController extends Controller
             $details = [];
             if ($inserted > 0) $details[] = number_format($inserted) . ' data BARU ditambahkan';
             if ($updated > 0) $details[] = number_format($updated) . ' data yang SUDAH ADA diupdate';
-            $msg = 'Import selesai. ' . implode(', ', $details) . '.';
+            $msg = empty($details)
+                ? 'Import selesai. Tidak ada data yang diupdate.'
+                : 'Import selesai. ' . implode(', ', $details) . '.';
 
             $this->writeAuditLog('import', null, 'Import data barang', [
                 'inserted' => $inserted,
@@ -362,6 +395,71 @@ class BarangController extends Controller
             DB::rollBack();
             return redirect()->back()->with('error', $this->getSafeErrorMessage($e));
         }
+    }
+
+    protected function parseHargaImport(mixed $value): array
+    {
+        if ($value === null || (is_string($value) && trim($value) === '')) {
+            return ['status' => 'blank', 'value' => null];
+        }
+
+        if (is_bool($value)) {
+            return ['status' => 'invalid', 'value' => null];
+        }
+
+        // Sel numerik asli dari Excel (int/float) langsung dipakai.
+        // String seperti "700.000" harus lewat parser pemisah ribuan di bawah.
+        if (is_int($value) || is_float($value)) {
+            $num = (int) $value;
+            return ($num < 0 || $num > 9999999999999)
+                ? ['status' => 'invalid', 'value' => null]
+                : ['status' => 'ok', 'value' => $num];
+        }
+
+        // Buang simbol mata uang, spasi (termasuk NBSP), dan karakter selain digit/titik/koma.
+        $text = str_replace(["\xC2\xA0", 'Rp', 'rp', 'RP'], '', (string) $value);
+        $text = preg_replace('/[^0-9,.\-]/', '', $text);
+
+        if ($text === '' || $text === '-' || !preg_match('/\d/', $text)) {
+            return ['status' => 'invalid', 'value' => null];
+        }
+
+        $hasDot = str_contains($text, '.');
+        $hasComma = str_contains($text, ',');
+
+        if ($hasDot && $hasComma) {
+            // Pemisah desimal adalah yang paling kanan.
+            if (strrpos($text, ',') > strrpos($text, '.')) {
+                // Format Indonesia: 1.234.567,89
+                $text = str_replace(',', '.', str_replace('.', '', $text));
+            } else {
+                // Format internasional: 1,234,567.89
+                $text = str_replace(',', '', $text);
+            }
+        } elseif ($hasDot) {
+            // Titik saja: ribuan bila berpola grup 3 digit, selain itu dianggap desimal.
+            if (preg_match('/^\d{1,3}(\.\d{3})+$/', $text)) {
+                $text = str_replace('.', '', $text);
+            }
+        } elseif ($hasComma) {
+            if (preg_match('/^\d{1,3}(,\d{3})+$/', $text)) {
+                $text = str_replace(',', '', $text);
+            } else {
+                $text = str_replace(',', '.', $text);
+            }
+        }
+
+        if (!is_numeric($text)) {
+            return ['status' => 'invalid', 'value' => null];
+        }
+
+        $num = (int) $text;
+
+        if ($num < 0 || $num > 9999999999999) {
+            return ['status' => 'invalid', 'value' => null];
+        }
+
+        return ['status' => 'ok', 'value' => $num];
     }
 
     public function export()

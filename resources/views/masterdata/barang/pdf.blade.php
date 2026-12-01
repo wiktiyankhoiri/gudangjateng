@@ -54,12 +54,12 @@
                 <td class="text-center">{{ $b->kode_barang }}</td>
                 <td>{{ $b->nama_barang }}</td>
                 <td class="text-center">{{ strtoupper($b->satuan) }}</td>
-                <td class="text-center">{{ $b->harga_gold ? 'Rp ' . number_format($b->harga_gold, 0, ',', '.') : '-' }}</td>
+                <td class="text-center">{{ $b->harga_gold ? number_format($b->harga_gold, 0, ',', '.') : '-' }}</td>
                 @if(in_array('harga_grosir', $priceCols))
-                <td class="text-center">{{ $b->harga_grosir ? 'Rp ' . number_format($b->harga_grosir, 0, ',', '.') : '-' }}</td>
+                <td class="text-center">{{ $b->harga_grosir ? number_format($b->harga_grosir, 0, ',', '.') : '-' }}</td>
                 @endif
                 @if(in_array('harga_khusus', $priceCols))
-                <td class="text-center">{{ $b->harga_khusus ? 'Rp ' . number_format($b->harga_khusus, 0, ',', '.') : '-' }}</td>
+                <td class="text-center">{{ $b->harga_khusus ? number_format($b->harga_khusus, 0, ',', '.') : '-' }}</td>
                 @endif
             </tr>
             @empty

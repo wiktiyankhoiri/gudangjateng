@@ -30,6 +30,7 @@ Thumbs.db
 
 # Build assets
 /public/build/
+/public/hot
 
 # Android / Capacitor
 /android/

@@ -40,16 +40,16 @@
                     </span>
                 </td>
                 <td class="px-5 py-4 text-center text-sm font-medium text-warning-600 dark:text-warning-400 whitespace-nowrap">
-                    {{ $b->harga_gold ? 'Rp ' . number_format($b->harga_gold, 0, ',', '.') : '-' }}
+                    {{ $b->harga_gold ? number_format($b->harga_gold, 0, ',', '.') : '-' }}
                 </td>
                 @if($showGrosir)
                 <td class="px-5 py-4 text-center text-sm font-medium text-success-600 dark:text-success-400 whitespace-nowrap">
-                    {{ $b->harga_grosir ? 'Rp ' . number_format($b->harga_grosir, 0, ',', '.') : '-' }}
+                    {{ $b->harga_grosir ? number_format($b->harga_grosir, 0, ',', '.') : '-' }}
                 </td>
                 @endif
                 @if($showKhusus)
                 <td class="px-5 py-4 text-center text-sm font-medium text-purple-600 dark:text-purple-400 whitespace-nowrap">
-                    {{ $b->harga_khusus ? 'Rp ' . number_format($b->harga_khusus, 0, ',', '.') : '-' }}
+                    {{ $b->harga_khusus ? number_format($b->harga_khusus, 0, ',', '.') : '-' }}
                 </td>
                 @endif
                 @can('admin')
